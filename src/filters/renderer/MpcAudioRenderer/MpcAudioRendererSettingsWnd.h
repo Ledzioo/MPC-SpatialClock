@@ -51,6 +51,12 @@ private :
 	CButton		m_cbAtmosObjects;
 	CButton		m_cbVideoSync;
 	CButton		m_cbHeightObjects;
+	CStatic		m_txtDialnorm;
+	CComboBox	m_cbDialnorm;
+	CStatic		m_txtDrc;
+	CComboBox	m_cbDrc;
+	CStatic		m_txtTarget;
+	CEdit		m_edTarget;
 	CButton		m_cbEac3Objects;
 	CButton		m_cbDiagnosticLog;
 	CButton		m_btnReset;
@@ -75,6 +81,9 @@ private :
 		IDC_PP_HEIGHT_OBJECTS,
 		IDC_PP_EAC3_OBJECTS,
 		IDC_PP_DIAGNOSTIC_LOG,
+		IDC_PP_DIALNORM,
+		IDC_PP_DRC,
+		IDC_PP_TARGET,
 		IDC_PP_RESET,
 	};
 
@@ -88,7 +97,7 @@ public:
 	bool OnApply();
 
 	static LPCWSTR GetWindowTitle() { return MAKEINTRESOURCEW(IDS_FILTER_SETTINGS_CAPTION); }
-	static CSize GetWindowSize() { return CSize(340, 379); }
+	static CSize GetWindowSize() { return CSize(340, 454); }
 
 	DECLARE_MESSAGE_MAP()
 
@@ -96,6 +105,7 @@ public:
 	afx_msg void OnClickedBitExact();
 	afx_msg void OnClickedFreeDeviceInactive();
 	afx_msg void OnClickedPauseWhiteNoice();
+	afx_msg void OnSelChangeDialnorm();
 	afx_msg void OnBnClickedReset();
 	afx_msg BOOL OnToolTipNotify(UINT id, NMHDR * pNMHDR, LRESULT * pResult);
 };
