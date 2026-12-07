@@ -385,6 +385,7 @@ impl OpenJocSession {
             downmix_index: self.downmix_index,
             object_count: self.object_count,
             complexity_index: self.complexity_index,
+            dialnorm_effective: self.speaker.last_dialnorm,
         }
     }
 
