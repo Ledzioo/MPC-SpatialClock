@@ -40,6 +40,7 @@ impl SpeakerRenderer {
             object_state: None,
             object_ordinals: None,
             object_tracks: VecDeque::new(),
+            last_dialnorm: None,
         }
     }
 
@@ -102,6 +103,7 @@ impl SpeakerRenderer {
             base.lfe.as_deref(),
             false,
         )?;
+        self.last_dialnorm = Some(base.dialnorm.effective_value());
         self.pending_frames.push_back(PendingRenderFrame {
             frame: frame.clone(),
             channel_locations: base.channel_locations.clone(),
