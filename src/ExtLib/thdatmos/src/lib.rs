@@ -544,6 +544,22 @@ pub unsafe extern "C" fn thd_info(ctx: *const Ctx) -> u32 {
 }
 
 /// Next decoded frame: 1 if `out` was filled, 0 if more data is needed.
+/// Loudness options for E-AC-3 Atmos: dialnorm mode (0 follow, 1 ignore) and DRC mode
+/// (0 off, 1 line, 2 RF). They apply to the next decoder session.
+#[unsafe(no_mangle)]
+pub extern "C" fn thd_set_options(dialnorm_mode: u32, drc_mode: u32) {
+    use std::sync::atomic::Ordering;
+    eac3::DIALNORM_MODE.store(dialnorm_mode.min(1) as u8, Ordering::Relaxed);
+    eac3::DRC_MODE.store(drc_mode.min(2) as u8, Ordering::Relaxed);
+}
+
+/// Effective dialnorm (1..=31) of the E-AC-3 Atmos stream (program level = -value dBFS), 0 if unknown.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn thd_dialnorm(ctx: *const Ctx) -> u32 {
+    let ctx = unsafe { &*ctx };
+    ctx.eac3.dialnorm as u32
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn thd_pull(ctx: *mut Ctx, out: *mut ThdFrame) -> i32 {
     let ctx = unsafe { &mut *ctx };
