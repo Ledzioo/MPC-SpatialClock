@@ -7,11 +7,18 @@
 //!   becomes a fixed object, like a non-Atmos TrueHD track.
 
 use crate::{KIND_LFE, KIND_OBJECT, MAX_CH, ThdElement};
-use openjoc_api::{OpenJocConfig, OpenJocError, OpenJocPacket, OpenJocSession};
+use openjoc_api::{DialnormMode, DrcPolicy, OpenJocConfig, OpenJocError, OpenJocPacket, OpenJocSession};
+use std::sync::atomic::{AtomicU8, Ordering};
 use openjoc_eac3::{
     AccessUnitParse, ChannelLocation, JocAccessUnitPcmDecoder, StreamType, group_access_units, index_syncframes,
     parse_access_unit_bounds, parse_syncframe_header,
 };
+
+/// Loudness options, set by the renderer through thd_set_options (applied to new sessions).
+/// Dialnorm: 0 = follow the stream (Dolby default, normalizes to -31 dBFS), 1 = ignore it.
+pub static DIALNORM_MODE: AtomicU8 = AtomicU8::new(0);
+/// Dynamic range control: 0 = off, 1 = line (default), 2 = RF.
+pub static DRC_MODE: AtomicU8 = AtomicU8::new(1);
 
 const IEC61937_EAC3: u16 = 0x15;
 // Object output needs a layout with 3 coordinate dimensions (heights).
@@ -74,6 +81,10 @@ pub struct Eac3Decoder {
     core: JocAccessUnitPcmDecoder,
     dither: Vec<f64>,
     first_after_reset: bool,
+    /// Loudness options of the current session.
+    applied: (u8, u8),
+    /// Effective dialnorm (1..=31) of the stream, 0 while unknown.
+    pub dialnorm: u8,
     /// Last decode problem, for diagnostics (read through thd_error).
     pub last_error: Option<String>,
 }
@@ -103,6 +114,8 @@ impl Eac3Decoder {
             core: JocAccessUnitPcmDecoder::new(),
             dither,
             first_after_reset: true,
+            applied: (0, 1),
+            dialnorm: 0,
             last_error: None,
         }
     }
@@ -187,12 +200,25 @@ impl Eac3Decoder {
 
     fn decode_access_unit(&mut self, au: &[u8], out: &mut Vec<Block>) {
         if self.mode != Mode::Core {
+            let want = (DIALNORM_MODE.load(Ordering::Relaxed), DRC_MODE.load(Ordering::Relaxed));
+            if self.session.is_some() && want != self.applied {
+                // The loudness options changed: a new session picks them up.
+                self.session = None;
+                self.first_after_reset = true;
+            }
             if self.session.is_none() {
                 let config = OpenJocConfig {
                     speaker_layout: RENDER_LAYOUT.to_owned(),
                     object_output: true,
+                    dialnorm: if want.0 == 1 { DialnormMode::Analog } else { DialnormMode::Default },
+                    drc: match want.1 {
+                        0 => DrcPolicy::Disabled,
+                        2 => DrcPolicy::Rf,
+                        _ => DrcPolicy::Line,
+                    },
                     ..OpenJocConfig::default()
                 };
+                self.applied = want;
                 self.session = OpenJocSession::new(config).ok();
             }
             if let Some(session) = self.session.as_mut() {
@@ -206,6 +232,7 @@ impl Eac3Decoder {
                     Ok(_) => {
                         self.mode = Mode::Joc;
                         self.first_after_reset = false;
+                        self.dialnorm = session.diagnostics().dialnorm_effective.unwrap_or(0);
                         while let Some(f) = session.receive_frame() {
                             let channels = f.channel_count.min(MAX_CH);
                             let mut elements = [ThdElement::default(); MAX_CH];
