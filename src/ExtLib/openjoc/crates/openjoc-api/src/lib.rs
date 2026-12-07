@@ -669,6 +669,8 @@ pub struct OpenJocDiagnostics {
     /// [`Self::oamd_total_object_count`] when reading this diagnostic.
     pub object_count: Option<u16>,
     pub complexity_index: Option<u8>,
+    /// Atmos Edition: effective dialnorm value (1..=31, the program level is -value dBFS).
+    pub dialnorm_effective: Option<u8>,
 }
 
 impl OpenJocDiagnostics {
@@ -1152,6 +1154,8 @@ struct SpeakerRenderer {
     object_state: Option<Vec<openjoc_scene::SpatialBindingRecord>>,
     object_ordinals: Option<Vec<usize>>,
     object_tracks: VecDeque<Vec<OpenJocObjectTrack>>,
+    /// Atmos Edition: effective dialnorm (1..=31) of the latest rendered frame.
+    last_dialnorm: Option<u8>,
 }
 
 fn base_coordinate(location: ChannelLocation) -> Result<BaseFullBandCoordinate, OpenJocError> {
