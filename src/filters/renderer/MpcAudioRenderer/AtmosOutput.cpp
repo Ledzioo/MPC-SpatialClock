@@ -34,6 +34,8 @@ namespace
 	typedef void  (*PFN_thd_close)(void*);
 	typedef uint32_t (*PFN_thd_info)(const void*);
 	typedef const char* (*PFN_thd_error)(const void*);
+	typedef void  (*PFN_thd_set_options)(uint32_t, uint32_t);
+	typedef uint32_t (*PFN_thd_dialnorm)(const void*);
 
 	static int s_moduleAnchor = 0;
 
@@ -47,6 +49,8 @@ namespace
 		PFN_thd_close         close = nullptr;
 		PFN_thd_info          info = nullptr; // optional
 		PFN_thd_error         error = nullptr; // optional (diagnostics)
+		PFN_thd_set_options   set_options = nullptr; // optional
+		PFN_thd_dialnorm      dialnorm = nullptr;    // optional
 
 		bool Load() {
 			if (tried) {
@@ -74,6 +78,8 @@ namespace
 			close  = (PFN_thd_close)GetProcAddress(hLib, "thd_close");
 			info   = (PFN_thd_info)GetProcAddress(hLib, "thd_info");
 			error  = (PFN_thd_error)GetProcAddress(hLib, "thd_error");
+			set_options = (PFN_thd_set_options)GetProcAddress(hLib, "thd_set_options");
+			dialnorm    = (PFN_thd_dialnorm)GetProcAddress(hLib, "thd_dialnorm");
 			if (!create || !reset || !push || !pull || !close) {
 				AtmosLog(L"thdatmos.dll: missing exports");
 				FreeLibrary(hLib);
@@ -236,6 +242,7 @@ HRESULT CAtmosOutput::Open(IMMDevice* pDevice)
 	}
 
 	m_pDecoder = LibraryAvailable() ? g_thd.create() : nullptr; // TrueHD only; PCM needs no decoder
+	ApplyDecoderOptions();
 
 	ResetEvent(m_hStopEvent);
 	hr = m_pStream->Start();
@@ -277,6 +284,8 @@ void CAtmosOutput::Close()
 	}
 	FFClose();
 	m_bFFFailed = false;
+	m_fLimGain = m_fLimApplied = 1.0f;
+	m_nDialnormLogged = ~0u;
 	std::lock_guard<std::mutex> lock(m_mutex);
 	m_queue.clear();
 	m_nQueuedSamples = 0;
@@ -467,7 +476,10 @@ HRESULT CAtmosOutput::Receive(const BYTE* pData, long size, REFERENCE_TIME rtSta
 	const uint32_t info = m_nStreamInfo.load();
 	const bool bFFmpeg     = (info & 2) && !(info & 4); // E-AC-3 without Atmos objects
 	const bool bEac3Atmos  = (info & 2) && (info & 4);
-	const float fGain      = bEac3Atmos ? m_fEac3Gain.load() : 1.0f;
+	const float fGain      = bEac3Atmos ? m_fEac3Gain.load() * m_fTargetGain.load() : 1.0f;
+	if (bEac3Atmos) {
+		LogLoudness();
+	}
 
 	std::vector<std::unique_ptr<Frame>> frames;
 	{
@@ -476,12 +488,8 @@ HRESULT CAtmosOutput::Receive(const BYTE* pData, long size, REFERENCE_TIME rtSta
 			if (bFFmpeg) {
 				continue; // the thdatmos core decoder output is not used, FFmpeg decodes this stream
 			}
-			if (fGain != 1.0f) {
-				for (uint32_t s = 0; s < f->samples && s < 160; s++) {
-					for (uint32_t c = 0; c < f->channels && c < 16; c++) {
-						f->pcm[s][c] *= fGain;
-					}
-				}
+			if (bEac3Atmos) {
+				ApplyLoudness(*f, fGain);
 			}
 			frames.push_back(std::move(f));
 			f = std::make_unique<Frame>();
@@ -553,6 +561,7 @@ bool CAtmosOutput::OpenDecoder()
 {
 	Close();
 	m_pDecoder = LibraryAvailable() ? g_thd.create() : nullptr;
+	ApplyDecoderOptions();
 	return m_pDecoder != nullptr;
 }
 
@@ -609,7 +618,11 @@ bool CAtmosOutput::DecodeToPcm71(const BYTE* pData, long size, std::vector<float
 	}
 	const uint32_t info   = m_nStreamInfo.load();
 	const bool bFFmpeg    = (info & 2) && !(info & 4); // E-AC-3 without Atmos objects
-	const float fGain     = ((info & 2) && (info & 4)) ? m_fEac3Gain.load() : 1.0f;
+	const bool  bEac3Atmos = (info & 2) && (info & 4);
+	const float fGain     = bEac3Atmos ? m_fEac3Gain.load() * m_fTargetGain.load() : 1.0f;
+	if (bEac3Atmos) {
+		LogLoudness();
+	}
 
 	std::vector<std::unique_ptr<Frame>> list;
 	{
@@ -618,12 +631,8 @@ bool CAtmosOutput::DecodeToPcm71(const BYTE* pData, long size, std::vector<float
 			if (bFFmpeg) {
 				continue;
 			}
-			if (fGain != 1.0f) {
-				for (uint32_t s = 0; s < f->samples && s < 160; s++) {
-					for (uint32_t c = 0; c < f->channels && c < 16; c++) {
-						f->pcm[s][c] *= fGain;
-					}
-				}
+			if (bEac3Atmos) {
+				ApplyLoudness(*f, fGain);
 			}
 			list.push_back(std::move(f));
 			f = std::make_unique<Frame>();
@@ -844,6 +853,8 @@ void CAtmosOutput::Flush()
 	if (m_pDecoder) {
 		g_thd.reset(m_pDecoder);
 	}
+	m_fLimGain = m_fLimApplied = 1.0f;
+	m_nDialnormLogged = ~0u;
 	if (m_pFFCtx) {
 		avcodec_flush_buffers(m_pFFCtx);
 	}
@@ -871,6 +882,100 @@ void CAtmosOutput::SetEac3Gain(float dB)
 {
 	dB = std::min(std::max(dB, -30.0f), 30.0f);
 	m_fEac3Gain = std::pow(10.0f, dB / 20.0f);
+}
+
+void CAtmosOutput::SetLoudness(int dialnormMode, int drcMode, float targetLkfs)
+{
+	m_nDialnormMode = dialnormMode ? 1 : 0;
+	m_nDrcMode      = std::min(std::max(drcMode, 0), 2);
+	targetLkfs      = std::min(std::max(targetLkfs, -40.0f), -10.0f);
+	// The decoder normalizes the dialogue to -31 dBFS (Dolby reference) when it follows dialnorm;
+	// the target only adds the difference, so each program lands at the target level.
+	m_fTargetGain   = m_nDialnormMode ? 1.0f : std::pow(10.0f, (targetLkfs + 31.0f) / 20.0f);
+	ApplyDecoderOptions();
+}
+
+void CAtmosOutput::ApplyDecoderOptions()
+{
+	if (g_thd.set_options) {
+		g_thd.set_options((uint32_t)m_nDialnormMode.load(), (uint32_t)m_nDrcMode.load());
+	}
+}
+
+// Gain for E-AC-3 Atmos frames. A boost gets a basic safety limiter: one gain for all channels
+// (so the image does not move), instant attack, about 200 ms release, and a hard stop at full scale.
+void CAtmosOutput::ApplyLoudness(Frame& f, float gain)
+{
+	const uint32_t n   = std::min<uint32_t>(f.samples, 160);
+	const uint32_t nch = std::min<uint32_t>(f.channels, 16);
+	if (!n || !nch) {
+		return;
+	}
+
+	float lim = 1.0f;
+	if (gain > 1.0f) {
+		float peak = 0.0f;
+		for (uint32_t s = 0; s < n; s++) {
+			for (uint32_t c = 0; c < nch; c++) {
+				peak = std::max(peak, std::fabs(f.pcm[s][c]));
+			}
+		}
+		peak *= gain;
+		constexpr float ceiling = 0.891f; // -1 dBFS
+		const float need = peak > ceiling ? ceiling / peak : 1.0f;
+		if (need < m_fLimGain) {
+			m_fLimGain = need;
+			if (m_nLimiterLogged++ < 3) {
+				AtmosLog(L"Loudness: limiter engaged (peak %.1f dBFS after the gain)", 20.0 * log10((double)peak));
+			}
+		} else {
+			const float release = 1.0f - std::exp(-(float)n / (48000.0f * 0.2f));
+			m_fLimGain += (need - m_fLimGain) * release;
+		}
+		lim = m_fLimGain;
+	} else {
+		m_fLimGain = 1.0f;
+	}
+
+	if (gain == 1.0f && lim == 1.0f && m_fLimApplied == 1.0f) {
+		return;
+	}
+	const uint32_t ramp = std::min<uint32_t>(n, 16);
+	for (uint32_t s = 0; s < n; s++) {
+		const float l = s < ramp ? m_fLimApplied + (lim - m_fLimApplied) * (float)(s + 1) / (float)ramp : lim;
+		const float k = gain * l;
+		for (uint32_t c = 0; c < nch; c++) {
+			float v = f.pcm[s][c] * k;
+			if (gain > 1.0f) {
+				v = std::min(std::max(v, -1.0f), 1.0f);
+			}
+			f.pcm[s][c] = v;
+		}
+	}
+	m_fLimApplied = lim;
+}
+
+// Logs the dialnorm of the stream and the resulting gains whenever the dialnorm changes.
+void CAtmosOutput::LogLoudness()
+{
+	if (!g_thd.dialnorm || !m_pDecoder) {
+		return;
+	}
+	const uint32_t dn = g_thd.dialnorm(m_pDecoder);
+	if (dn == m_nDialnormLogged) {
+		return;
+	}
+	m_nDialnormLogged = dn;
+	if (!dn) {
+		return;
+	}
+	const bool  bIgnore = m_nDialnormMode != 0;
+	const float decoder = bIgnore ? 0.0f : (float)dn - 31.0f;
+	const float target  = 20.0f * std::log10(m_fTargetGain.load());
+	const float trim    = 20.0f * std::log10(m_fEac3Gain.load());
+	static const wchar_t* const drc[] = { L"off", L"line", L"RF" };
+	AtmosLog(L"Loudness: dialnorm -%u dBFS (%s), decoder gain %+.1f dB, target %+.1f dB, trim %+.1f dB => %+.1f dB in total, DRC %s",
+			 dn, bIgnore ? L"ignored" : L"followed", decoder, target, trim, decoder + target + trim, drc[std::min(std::max(m_nDrcMode.load(), 0), 2)]);
 }
 
 void CAtmosOutput::SetSpeed(double speed)
