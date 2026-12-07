@@ -71,6 +71,9 @@ public:
 	void SetRunning(bool bRunning);   // false: render silence
 	void SetVolume(float volume);     // global linear gain
 	void SetEac3Gain(float dB);        // level trim for E-AC-3 Atmos (objects) only
+	// E-AC-3 Atmos loudness: dialnorm 0 = follow the stream / 1 = ignore it, DRC 0 = off / 1 = line / 2 = RF,
+	// target loudness in LKFS (-31 = Dolby reference: no change; used when dialnorm is followed).
+	void SetLoudness(int dialnormMode, int drcMode, float targetLkfs);
 
 	// Decode-only mode (no spatial stream): TrueHD / E-AC-3 decoded to 8-channel (7.1) float PCM at 48 kHz,
 	// for the normal WASAPI path when the device cannot play objects or the bitstream.
@@ -144,6 +147,16 @@ private:
 	AVPacket*       m_pFFPkt = nullptr;
 	bool            m_bFFFailed = false;
 	std::atomic<float> m_fEac3Gain{1.0f};
+	void  ApplyDecoderOptions();
+	void  ApplyLoudness(Frame& f, float gain);
+	void  LogLoudness();
+	std::atomic<int>   m_nDialnormMode{0};
+	std::atomic<int>   m_nDrcMode{1};
+	std::atomic<float> m_fTargetGain{1.0f}; // linear gain from the target loudness
+	float    m_fLimGain = 1.0f;             // safety limiter state (gain factor, 1 = idle)
+	float    m_fLimApplied = 1.0f;
+	uint32_t m_nDialnormLogged = ~0u;
+	int      m_nLimiterLogged = 0;
 
 	ISpatialAudioClient*             m_pClient = nullptr;
 	ISpatialAudioObjectRenderStream* m_pStream = nullptr;
