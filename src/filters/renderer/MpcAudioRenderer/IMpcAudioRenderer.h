@@ -87,4 +87,11 @@ public IUnknown {
 	STDMETHOD_(BOOL, GetEac3Objects()) PURE;
 	STDMETHOD(SetDiagnosticLog(BOOL bValue)) PURE;
 	STDMETHOD_(BOOL, GetDiagnosticLog()) PURE;
+	// E-AC-3 Atmos loudness
+	STDMETHOD(SetDialnormMode(INT nValue)) PURE;     // 0 = follow the stream, 1 = ignore dialnorm
+	STDMETHOD_(INT, GetDialnormMode()) PURE;
+	STDMETHOD(SetDrcMode(INT nValue)) PURE;          // 0 = off, 1 = line, 2 = RF
+	STDMETHOD_(INT, GetDrcMode()) PURE;
+	STDMETHOD(SetTargetLkfs10(INT nValue)) PURE;     // target loudness in tenths of LKFS (-310 = Dolby reference)
+	STDMETHOD_(INT, GetTargetLkfs10()) PURE;
 };
