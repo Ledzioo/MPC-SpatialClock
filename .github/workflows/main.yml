@@ -73,6 +73,7 @@ jobs:
           Copy-Item _bin/Filters_x64/MpcSpatialClock.ax out/
           Copy-Item distrib/thdatmos/x64/thdatmos.dll out/
           Copy-Item distrib/atmos/*.bat out/
+          Copy-Item distrib/atmos/*.ps1 out/
         shell: pwsh
 
       - name: Upload renderer
