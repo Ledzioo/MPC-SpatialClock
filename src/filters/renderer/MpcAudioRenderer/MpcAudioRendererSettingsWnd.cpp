@@ -27,6 +27,24 @@
 #include "DSUtil/DSUtil.h"
 #include "DSUtil/AudioParser.h"
 
+// The target loudness is stored in tenths of LKFS; the edit box shows LKFS.
+static CString FormatLkfs10(int v)
+{
+	CString s;
+	s.Format(L"%.1f", v / 10.0);
+	return s;
+}
+
+static int ParseLkfs10(const CWnd& ed)
+{
+	CString s;
+	ed.GetWindowText(s);
+	s.Replace(L',', L'.');
+	double d = _wtof(s);
+	d = d < -40.0 ? -40.0 : (d > -10.0 ? -10.0 : d);
+	return (int)(d >= 0.0 ? d * 10.0 + 0.5 : d * 10.0 - 0.5);
+}
+
 //
 // CMpcAudioRendererSettingsWnd
 //
@@ -105,6 +123,20 @@ bool CMpcAudioRendererSettingsWnd::OnActivate()
 	p.y += h20 + m_fontheight;
 	m_cbHeightObjects.Create(L"DTS:X / PCM with height channels: output as objects\n(Windows Spatial Sound)", dwStyle | BS_AUTOCHECKBOX | BS_LEFTTEXT | BS_MULTILINE, CRect(p, CSize(ScaleX(320), m_fontheight * 2 + 2)), this, IDC_PP_HEIGHT_OBJECTS);
 	p.y += h20 + m_fontheight;
+	m_txtDialnorm.Create(L"E-AC-3 Atmos dialnorm:", WS_VISIBLE | WS_CHILD, CRect(p, CSize(ScaleX(180), m_fontheight)), this, (UINT)IDC_STATIC);
+	m_cbDialnorm.Create(dwStyle | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(CPoint(p.x + ScaleX(190), p.y - 3), CSize(ScaleX(130), m_fontheight * 8)), this, IDC_PP_DIALNORM);
+	m_cbDialnorm.AddString(L"Follow the stream");
+	m_cbDialnorm.AddString(L"Ignore");
+	p.y += h25;
+	m_txtDrc.Create(L"E-AC-3 Atmos dynamic range (DRC):", WS_VISIBLE | WS_CHILD, CRect(p, CSize(ScaleX(180), m_fontheight)), this, (UINT)IDC_STATIC);
+	m_cbDrc.Create(dwStyle | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(CPoint(p.x + ScaleX(190), p.y - 3), CSize(ScaleX(130), m_fontheight * 8)), this, IDC_PP_DRC);
+	m_cbDrc.AddString(L"Off");
+	m_cbDrc.AddString(L"Line");
+	m_cbDrc.AddString(L"RF");
+	p.y += h25;
+	m_txtTarget.Create(L"Target loudness, LKFS (-31 = no change):", WS_VISIBLE | WS_CHILD, CRect(p, CSize(ScaleX(230), m_fontheight)), this, (UINT)IDC_STATIC);
+	m_edTarget.Create(dwStyle | WS_BORDER | ES_AUTOHSCROLL | ES_RIGHT, CRect(CPoint(p.x + ScaleX(240), p.y - 2), CSize(ScaleX(70), m_fontheight + 6)), this, IDC_PP_TARGET);
+	p.y += h25;
 	m_cbVideoSync.Create(L"Sync audio to display refresh (ReClock-style, resamples)", dwStyle | BS_AUTOCHECKBOX | BS_LEFTTEXT, CRect(p, CSize(ScaleX(320), m_fontheight)), this, IDC_PP_VIDEO_SYNC);
 	p.y += h20;
 	m_cbDiagnosticLog.Create(L"Write diagnostic log (SpatialClock.log, next to the .ax)", dwStyle | BS_AUTOCHECKBOX | BS_LEFTTEXT, CRect(p, CSize(ScaleX(320), m_fontheight)), this, IDC_PP_DIAGNOSTIC_LOG);
@@ -157,6 +189,10 @@ bool CMpcAudioRendererSettingsWnd::OnActivate()
 		m_cbHeightObjects.SetCheck(m_pMAR->GetHeightObjects());
 		m_cbEac3Objects.SetCheck(m_pMAR->GetEac3Objects());
 		m_cbDiagnosticLog.SetCheck(m_pMAR->GetDiagnosticLog());
+		m_cbDialnorm.SetCurSel(m_pMAR->GetDialnormMode());
+		m_cbDrc.SetCurSel(m_pMAR->GetDrcMode());
+		m_edTarget.SetWindowText(FormatLkfs10(m_pMAR->GetTargetLkfs10()));
+		OnSelChangeDialnorm();
 	}
 
 	for (CWnd* pWnd = GetWindow(GW_CHILD); pWnd; pWnd = pWnd->GetNextWindow()) {
@@ -202,6 +238,9 @@ bool CMpcAudioRendererSettingsWnd::OnApply()
 		m_pMAR->SetHeightObjects(m_cbHeightObjects.GetCheck());
 		m_pMAR->SetEac3Objects(m_cbEac3Objects.GetCheck());
 		m_pMAR->SetDiagnosticLog(m_cbDiagnosticLog.GetCheck());
+		m_pMAR->SetDialnormMode(m_cbDialnorm.GetCurSel() > 0 ? 1 : 0);
+		m_pMAR->SetDrcMode(m_cbDrc.GetCurSel() < 0 ? 1 : m_cbDrc.GetCurSel());
+		m_pMAR->SetTargetLkfs10(ParseLkfs10(m_edTarget));
 		int idx = m_cbSoundDevice.GetCurSel();
 		if (idx >= 0) {
 			m_pMAR->SetDeviceId(m_deviceList[idx].deviceId, m_deviceList[idx].deviceName);
@@ -218,6 +257,7 @@ BEGIN_MESSAGE_MAP(CMpcAudioRendererSettingsWnd, CInternalPropertyPageWnd)
 	ON_BN_CLICKED(IDC_PP_FREE_DEVICE_INACTIVE, OnClickedFreeDeviceInactive)
 	ON_BN_CLICKED(IDC_PP_PAUSE_KEEP_ACTIVE, OnClickedPauseWhiteNoice)
 	ON_BN_CLICKED(IDC_PP_RESET, OnBnClickedReset)
+	ON_CBN_SELCHANGE(IDC_PP_DIALNORM, OnSelChangeDialnorm)
 	ON_NOTIFY_EX(TTN_NEEDTEXTW, 0, OnToolTipNotify)
 END_MESSAGE_MAP()
 
@@ -245,6 +285,12 @@ void CMpcAudioRendererSettingsWnd::OnClickedPauseWhiteNoice()
 	m_cbReleaseDeviceIdle.EnableWindow(!m_cbPauseKeepActive.GetCheck());
 }
 
+void CMpcAudioRendererSettingsWnd::OnSelChangeDialnorm()
+{
+	// The target loudness works on top of the dialnorm normalization, so it needs "Follow the stream".
+	m_edTarget.EnableWindow(m_cbDialnorm.GetCurSel() <= 0);
+}
+
 void CMpcAudioRendererSettingsWnd::OnBnClickedReset()
 {
 	m_cbWasapiMode.SetCurSel(MODE_WASAPI_SHARED);
@@ -263,6 +309,10 @@ void CMpcAudioRendererSettingsWnd::OnBnClickedReset()
 	m_cbHeightObjects.SetCheck(BST_CHECKED);
 	m_cbEac3Objects.SetCheck(BST_CHECKED);
 	m_cbDiagnosticLog.SetCheck(BST_UNCHECKED);
+	m_cbDialnorm.SetCurSel(0);
+	m_cbDrc.SetCurSel(1);
+	m_edTarget.SetWindowText(L"-31.0");
+	OnSelChangeDialnorm();
 
 	OnClickedWasapiMode();
 
