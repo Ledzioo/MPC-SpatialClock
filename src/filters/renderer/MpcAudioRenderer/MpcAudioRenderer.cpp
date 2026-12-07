@@ -53,6 +53,9 @@
 #define OPT_HeightObjects           L"HeightObjects"
 #define OPT_Eac3Objects             L"Eac3Objects"
 #define OPT_Eac3GainDb              L"Eac3GainDb" // tenths of dB (registry only), trim for E-AC-3 Atmos
+#define OPT_DialnormMode            L"DialnormMode"   // E-AC-3 Atmos: 0 follow, 1 ignore
+#define OPT_DrcMode                 L"DrcMode"        // E-AC-3 Atmos: 0 off, 1 line, 2 RF
+#define OPT_TargetLkfs              L"TargetLkfs"     // tenths of LKFS, -310 = Dolby reference
 #define OPT_DiagnosticLog           L"DiagnosticLog"
 // TODO: rename option values
 
@@ -289,6 +292,15 @@ CMpcAudioRenderer::CMpcAudioRenderer(LPUNKNOWN punk, HRESULT *phr)
 		if (ERROR_SUCCESS == key.QueryDWORDValue(OPT_Eac3GainDb, dw)) {
 			m_nEac3GainDb10 = (int)dw;
 		}
+		if (ERROR_SUCCESS == key.QueryDWORDValue(OPT_DialnormMode, dw)) {
+			m_nDialnormMode = dw ? 1 : 0;
+		}
+		if (ERROR_SUCCESS == key.QueryDWORDValue(OPT_DrcMode, dw)) {
+			m_nDrcMode = std::min<DWORD>(dw, 2);
+		}
+		if (ERROR_SUCCESS == key.QueryDWORDValue(OPT_TargetLkfs, dw)) {
+			m_nTargetLkfs10 = std::min(std::max((int)dw, -400), -100);
+		}
 		if (ERROR_SUCCESS == key.QueryDWORDValue(OPT_DiagnosticLog, dw)) {
 			m_bDiagnosticLog = !!dw;
 		}
@@ -312,6 +324,9 @@ CMpcAudioRenderer::CMpcAudioRenderer(LPUNKNOWN punk, HRESULT *phr)
 	profile.ReadInt(OPT_SECTION_AudRend, OPT_HeightObjects, m_bHeightObjects);
 	profile.ReadInt(OPT_SECTION_AudRend, OPT_Eac3Objects, m_bEac3Objects);
 	profile.ReadInt(OPT_SECTION_AudRend, OPT_Eac3GainDb, m_nEac3GainDb10);
+	profile.ReadInt(OPT_SECTION_AudRend, OPT_DialnormMode, m_nDialnormMode);
+	profile.ReadInt(OPT_SECTION_AudRend, OPT_DrcMode, m_nDrcMode);
+	profile.ReadInt(OPT_SECTION_AudRend, OPT_TargetLkfs, m_nTargetLkfs10);
 	profile.ReadInt(OPT_SECTION_AudRend, OPT_DiagnosticLog, m_bDiagnosticLog);
 #endif
 
@@ -650,6 +665,7 @@ HRESULT CMpcAudioRenderer::SetMediaType(const CMediaType *pmt)
 			m_bSpatialPcm = bHeights;
 			m_Atmos.SetVolume((float)m_dVolumeFactor);
 			m_Atmos.SetEac3Gain(m_nEac3GainDb10 / 10.0f);
+			m_Atmos.SetLoudness(m_nDialnormMode, m_nDrcMode, m_nTargetLkfs10 / 10.0f);
 			CopyWaveFormat(pwf, &m_pWaveFormatExInput);
 			m_BitstreamMode = !bTrueHD ? BITSTREAM_NONE : IsEac3Bitstream(pwf) ? BITSTREAM_EAC3 : BITSTREAM_TRUEHD;
 			if (m_filterState == State_Running) {
@@ -717,6 +733,7 @@ HRESULT CMpcAudioRenderer::SetMediaType(const CMediaType *pmt)
 				m_bDecodePcm = true;
 				m_rtDecodePcmNext = INVALID_TIME;
 				m_Atmos.SetEac3Gain(m_nEac3GainDb10 / 10.0f);
+			m_Atmos.SetLoudness(m_nDialnormMode, m_nDrcMode, m_nTargetLkfs10 / 10.0f);
 				AtmosLog(L"SetMediaType: decoding to 7.1 float PCM for WASAPI");
 				return CBaseRenderer::SetMediaType(pmt);
 			}
@@ -1336,6 +1353,9 @@ STDMETHODIMP CMpcAudioRenderer::Apply()
 		key.SetDWORDValue(OPT_HeightObjects, m_bHeightObjects);
 		key.SetDWORDValue(OPT_Eac3Objects, m_bEac3Objects);
 		key.SetDWORDValue(OPT_DiagnosticLog, m_bDiagnosticLog);
+		key.SetDWORDValue(OPT_DialnormMode, (DWORD)m_nDialnormMode);
+		key.SetDWORDValue(OPT_DrcMode, (DWORD)m_nDrcMode);
+		key.SetDWORDValue(OPT_TargetLkfs, (DWORD)m_nTargetLkfs10);
 	}
 #else
 	CProfile& profile = AfxGetProfile();
@@ -1356,6 +1376,9 @@ STDMETHODIMP CMpcAudioRenderer::Apply()
 	profile.WriteInt(OPT_SECTION_AudRend, OPT_HeightObjects, m_bHeightObjects);
 	profile.WriteInt(OPT_SECTION_AudRend, OPT_Eac3Objects, m_bEac3Objects);
 	profile.WriteInt(OPT_SECTION_AudRend, OPT_DiagnosticLog, m_bDiagnosticLog);
+	profile.WriteInt(OPT_SECTION_AudRend, OPT_DialnormMode, m_nDialnormMode);
+	profile.WriteInt(OPT_SECTION_AudRend, OPT_DrcMode, m_nDrcMode);
+	profile.WriteInt(OPT_SECTION_AudRend, OPT_TargetLkfs, m_nTargetLkfs10);
 #endif
 
 	return S_OK;
@@ -4122,6 +4145,48 @@ STDMETHODIMP_(BOOL) CMpcAudioRenderer::GetHeightObjects()
 {
 	CAutoLock cAutoLock(&m_csProps);
 	return m_bHeightObjects;
+}
+
+STDMETHODIMP CMpcAudioRenderer::SetDialnormMode(INT nValue)
+{
+	CAutoLock cAutoLock(&m_csProps);
+	m_nDialnormMode = nValue ? 1 : 0;
+	m_Atmos.SetLoudness(m_nDialnormMode, m_nDrcMode, m_nTargetLkfs10 / 10.0f); // applies to the stream that is playing
+	return S_OK;
+}
+
+STDMETHODIMP_(INT) CMpcAudioRenderer::GetDialnormMode()
+{
+	CAutoLock cAutoLock(&m_csProps);
+	return m_nDialnormMode;
+}
+
+STDMETHODIMP CMpcAudioRenderer::SetDrcMode(INT nValue)
+{
+	CAutoLock cAutoLock(&m_csProps);
+	m_nDrcMode = nValue < 0 ? 0 : (nValue > 2 ? 2 : nValue);
+	m_Atmos.SetLoudness(m_nDialnormMode, m_nDrcMode, m_nTargetLkfs10 / 10.0f);
+	return S_OK;
+}
+
+STDMETHODIMP_(INT) CMpcAudioRenderer::GetDrcMode()
+{
+	CAutoLock cAutoLock(&m_csProps);
+	return m_nDrcMode;
+}
+
+STDMETHODIMP CMpcAudioRenderer::SetTargetLkfs10(INT nValue)
+{
+	CAutoLock cAutoLock(&m_csProps);
+	m_nTargetLkfs10 = nValue < -400 ? -400 : (nValue > -100 ? -100 : nValue);
+	m_Atmos.SetLoudness(m_nDialnormMode, m_nDrcMode, m_nTargetLkfs10 / 10.0f);
+	return S_OK;
+}
+
+STDMETHODIMP_(INT) CMpcAudioRenderer::GetTargetLkfs10()
+{
+	CAutoLock cAutoLock(&m_csProps);
+	return m_nTargetLkfs10;
 }
 
 HRESULT CMpcAudioRenderer::TransformAtmos(IMediaSample* pMediaSample)
