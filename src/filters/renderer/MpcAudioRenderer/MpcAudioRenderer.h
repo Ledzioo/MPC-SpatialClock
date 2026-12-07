@@ -91,6 +91,9 @@ class __declspec(uuid("601D2A2B-9CDE-40bd-8650-0485E3522727"))
 	BOOL              m_bHeightObjects = TRUE; // option: PCM with height channels -> objects
 	BOOL              m_bEac3Objects = TRUE;  // option: E-AC-3 (DD+, DD+ Atmos) -> objects
 	int               m_nEac3GainDb10 = 0;    // option (registry only): E-AC-3 Atmos level trim, tenths of dB
+	int               m_nDialnormMode = 0;    // option: E-AC-3 Atmos dialnorm, 0 = follow, 1 = ignore
+	int               m_nDrcMode = 1;         // option: E-AC-3 Atmos DRC, 0 = off, 1 = line, 2 = RF
+	int               m_nTargetLkfs10 = -310; // option: target loudness, tenths of LKFS (-310 = Dolby reference)
 	BOOL              m_bDiagnosticLog = FALSE; // option: write SpatialClock.log
 	bool              IsEac3Bitstream(const WAVEFORMATEX* pwfx) const;
 	bool              IsObjectBitstream(const WAVEFORMATEX* pwfx) const;
@@ -242,6 +245,12 @@ public:
 	STDMETHODIMP_(BOOL)           GetVideoSync() override;
 	STDMETHODIMP                  SetHeightObjects(BOOL bValue) override;
 	STDMETHODIMP_(BOOL)           GetHeightObjects() override;
+	STDMETHODIMP                  SetDialnormMode(INT nValue) override;
+	STDMETHODIMP_(INT)            GetDialnormMode() override;
+	STDMETHODIMP                  SetDrcMode(INT nValue) override;
+	STDMETHODIMP_(INT)            GetDrcMode() override;
+	STDMETHODIMP                  SetTargetLkfs10(INT nValue) override;
+	STDMETHODIMP_(INT)            GetTargetLkfs10() override;
 	STDMETHODIMP                  SetEac3Objects(BOOL bValue) override;
 	STDMETHODIMP_(BOOL)           GetEac3Objects() override;
 	STDMETHODIMP                  SetDiagnosticLog(BOOL bValue) override;
