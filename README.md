@@ -1,6 +1,7 @@
 # MPC Audio Renderer with Atmos to Windows Spatial API
 
-Audio renderer for MPC video players (fork of MPC Audio Renderer): bitstreams and decodes TrueHD Atmos and E-AC-3 Atmos, then sends them as objects through Windows Spatial Sound (for use with Atmos for Headphones, DTS:X), with ReClock-style audio sync to the display refresh.
+Audio renderer for MPC video players (fork of MPC Audio Renderer): decodes TrueHD Atmos, E-AC-3 Atmos, DTS:X and then sends them as objects through Windows Spatial Sound (for use with Atmos for Headphones, DTS:X), with ReClock-style audio sync to the display refresh.
+Also fixes MPC Audio Renderer for PCM playback when used with LAV Filters.
 
 **Install**
 
