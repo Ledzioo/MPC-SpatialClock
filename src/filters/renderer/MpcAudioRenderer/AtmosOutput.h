@@ -1,4 +1,4 @@
-/*
+﻿/*
  * AtmosOutput — MPC-BE Atmos Edition
  *
  * Decodes TrueHD (Atmos or not) received packed as IEC 61937 / MAT, and E-AC-3

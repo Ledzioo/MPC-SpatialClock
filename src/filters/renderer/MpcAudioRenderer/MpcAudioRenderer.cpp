@@ -164,6 +164,14 @@ static void DumpWaveFormatEx(const WAVEFORMATEX* pwfx)
 
 #define GetChannelMask(wfex, nChannels) (IsWaveFormatExtensible(wfex) ? (reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(wfex))->dwChannelMask : GetDefChannelMask(nChannels))
 
+static bool IsFloatWaveFormat(const WAVEFORMATEX* pwfx)
+{
+	if (IsWaveFormatExtensible(pwfx)) {
+		return !!(reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(pwfx)->SubFormat == MEDIASUBTYPE_IEEE_FLOAT);
+	}
+	return pwfx->wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
+}
+
 CMpcAudioRenderer::CMpcAudioRenderer(LPUNKNOWN punk, HRESULT *phr)
 	: CBaseRenderer(__uuidof(this), L"CMpcAudioRenderer", punk, phr)
 	, m_dRate(1.0)
@@ -632,7 +640,8 @@ HRESULT CMpcAudioRenderer::SetMediaType(const CMediaType *pmt)
 		m_rtDecodePcmNext = INVALID_TIME;
 	}
 
-	AtmosLog(L"SetMediaType: format 0x%04x, %u channels, %u Hz%s", pwf->wFormatTag, pwf->nChannels, pwf->nSamplesPerSec,
+	AtmosLog(L"SetMediaType: format 0x%04x, %u channels (mask 0x%x), %u Hz, %u bit%s%s", pwf->wFormatTag, pwf->nChannels,
+			 GetChannelMask(pwf, pwf->nChannels), pwf->nSamplesPerSec, pwf->wBitsPerSample, IsFloatWaveFormat(pwf) ? L" float" : L"",
 			 IsTrueHDBitstream(pwf) ? L" (TrueHD IEC 61937)" : IsEac3Bitstream(pwf) ? L" (E-AC-3 IEC 61937)" : L"");
 	const bool bTrueHD = IsObjectBitstream(pwf) && AtmosSupported(); // TrueHD or E-AC-3, decoded by thdatmos
 	const bool bHeights = !bTrueHD && IsHeightPcm(pwf);
@@ -2385,12 +2394,39 @@ again:
 						m_pWaveFormatExOutput->nAvgBytesPerSec = m_pWaveFormatExOutput->nSamplesPerSec * m_pWaveFormatExOutput->nBlockAlign;
 					}
 
+					// Atmos Edition: the shared-mode engine mixes in float. With an integer format (LAV Audio Decoder
+					// outputs 16/24-bit PCM) the engine answers with its own mix format, which can be stereo: the stream
+					// would be downmixed here before the spatializer sees it. Keep the channel layout, ask for float.
+					if (IsFloatWaveFormat(pDeviceFormat) && !IsFloatWaveFormat(m_pWaveFormatExOutput)) {
+						WAVEFORMATEXTENSIBLE wfx = {};
+						wfx.Format.wFormatTag      = WAVE_FORMAT_EXTENSIBLE;
+						wfx.Format.nChannels       = m_pWaveFormatExOutput->nChannels;
+						wfx.Format.nSamplesPerSec  = m_pWaveFormatExOutput->nSamplesPerSec;
+						wfx.Format.wBitsPerSample  = 32;
+						wfx.Format.nBlockAlign     = wfx.Format.nChannels * 4;
+						wfx.Format.nAvgBytesPerSec = wfx.Format.nSamplesPerSec * wfx.Format.nBlockAlign;
+						wfx.Format.cbSize          = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+						wfx.Samples.wValidBitsPerSample = 32;
+						wfx.dwChannelMask          = GetChannelMask(m_pWaveFormatExOutput, m_pWaveFormatExOutput->nChannels);
+						wfx.SubFormat              = MEDIASUBTYPE_IEEE_FLOAT;
+						CopyWaveFormat(&wfx.Format, &m_pWaveFormatExOutput);
+					}
+
 					CoTaskMemFree(pDeviceFormat);
 				}
 			}
 
 			WAVEFORMATEX *pClosestMatch = nullptr;
 			hr = m_pAudioClient->IsFormatSupported(AUDCLNT_SHAREMODE_SHARED, m_pWaveFormatExOutput, &pClosestMatch);
+			AtmosLog(L"WASAPI: shared format check %u ch (mask 0x%x), %u Hz, %u bit%s -> 0x%08x%s", m_pWaveFormatExOutput->nChannels,
+					 GetChannelMask(m_pWaveFormatExOutput, m_pWaveFormatExOutput->nChannels), m_pWaveFormatExOutput->nSamplesPerSec,
+					 m_pWaveFormatExOutput->wBitsPerSample, IsFloatWaveFormat(m_pWaveFormatExOutput) ? L" float" : L"", hr,
+					 pClosestMatch ? L", the engine offers a closest match" : L"");
+			if (pClosestMatch) {
+				AtmosLog(L"WASAPI: closest match %u ch (mask 0x%x), %u Hz, %u bit%s", pClosestMatch->nChannels,
+						 GetChannelMask(pClosestMatch, pClosestMatch->nChannels), pClosestMatch->nSamplesPerSec,
+						 pClosestMatch->wBitsPerSample, IsFloatWaveFormat(pClosestMatch) ? L" float" : L"");
+			}
 			if (SUCCEEDED(hr)) {
 				if (pClosestMatch) {
 					CopyWaveFormat(pClosestMatch, &m_pWaveFormatExOutput);
@@ -2713,6 +2749,11 @@ HRESULT CMpcAudioRenderer::CreateRenderClient(WAVEFORMATEX *pWaveFormatEx, const
 	} else {
 		DLog(L"CMpcAudioRenderer::CreateRenderClient() - service initialization success, with periodicity of %I64d hundred-nanoseconds = %u frames", m_hnsBufferDuration, m_nFramesInBuffer);
 		m_bIsBitstream = IsBitstream(pWaveFormatEx);
+		const DWORD dwMask = (pWaveFormatEx->wFormatTag == WAVE_FORMAT_EXTENSIBLE) ? ((const WAVEFORMATEXTENSIBLE*)pWaveFormatEx)->dwChannelMask : 0;
+		AtmosLog(L"WASAPI: %s, %u Hz, %u ch (mask 0x%x), %u bit, %s, %.1f ms%s", ShareMode == AUDCLNT_SHAREMODE_SHARED ? L"shared" : L"exclusive",
+				 pWaveFormatEx->nSamplesPerSec, pWaveFormatEx->nChannels, dwMask, pWaveFormatEx->wBitsPerSample,
+				 m_WasapiMethod == WASAPI_METHOD::EVENT ? L"event" : L"push", m_nFramesInBuffer * 1000.0 / pWaveFormatEx->nSamplesPerSec,
+				 m_fLowLatencyMS > 0.f ? L", IAudioClient3 stream" : L"");
 	}
 	EXIT_ON_ERROR(hr);
 
