@@ -3560,7 +3560,22 @@ size_t CMpcAudioRenderer::WasapiQueueSize()
 void CMpcAudioRenderer::WaitFinish()
 {
 	if (m_bAtmos) {
-		while (m_filterState != State_Stopped && !m_bFlushing && m_Atmos.QueuedSamples()) {
+		// Wait until the queue is played. While running, give up if it stops draining, so that a stalled
+		// output can never block the end of the stream (and the player's next file / loop).
+		size_t last = (size_t)-1;
+		DWORD tick = GetTickCount();
+		while (m_filterState != State_Stopped && !m_bFlushing) {
+			const size_t queued = m_Atmos.QueuedSamples();
+			if (!queued) {
+				break;
+			}
+			if (queued < last || m_filterState != State_Running) {
+				last = queued;
+				tick = GetTickCount();
+			} else if (GetTickCount() - tick > 2000) {
+				AtmosLog(L"WaitFinish: the queue does not drain (%u samples left), ending the stream", (unsigned)queued);
+				break;
+			}
 			Sleep(10);
 		}
 		return;

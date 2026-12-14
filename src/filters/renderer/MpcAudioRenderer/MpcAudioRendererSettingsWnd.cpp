@@ -144,6 +144,12 @@ bool CMpcAudioRendererSettingsWnd::OnActivate()
 	p.x += ScaleX(240);
 	m_btnReset.Create(ResStr(IDS_FILTER_RESET_SETTINGS), dwStyle | BS_MULTILINE, CRect(p, CSize(ScaleX(80), ScaleX(32))), this, IDC_PP_RESET);
 
+	// The page scrolls when its window is smaller than the controls (the host decides the window size).
+	m_nContentHeight = p.y + ScaleX(32) + 10;
+	m_nScrollPos = 0;
+	ModifyStyle(0, WS_VSCROLL, SWP_FRAMECHANGED);
+	UpdateScroll();
+
 	AudioDevices::GetActiveAudioDevices(nullptr, &m_deviceList, nullptr, TRUE);
 	for (const auto& device : m_deviceList) {
 		m_cbSoundDevice.AddString(device.deviceName);
@@ -258,6 +264,9 @@ BEGIN_MESSAGE_MAP(CMpcAudioRendererSettingsWnd, CInternalPropertyPageWnd)
 	ON_BN_CLICKED(IDC_PP_PAUSE_KEEP_ACTIVE, OnClickedPauseWhiteNoice)
 	ON_BN_CLICKED(IDC_PP_RESET, OnBnClickedReset)
 	ON_CBN_SELCHANGE(IDC_PP_DIALNORM, OnSelChangeDialnorm)
+	ON_WM_VSCROLL()
+	ON_WM_MOUSEWHEEL()
+	ON_WM_SIZE()
 	ON_NOTIFY_EX(TTN_NEEDTEXTW, 0, OnToolTipNotify)
 END_MESSAGE_MAP()
 
@@ -283,6 +292,77 @@ void CMpcAudioRendererSettingsWnd::OnClickedFreeDeviceInactive()
 void CMpcAudioRendererSettingsWnd::OnClickedPauseWhiteNoice()
 {
 	m_cbReleaseDeviceIdle.EnableWindow(!m_cbPauseKeepActive.GetCheck());
+}
+
+void CMpcAudioRendererSettingsWnd::UpdateScroll()
+{
+	if (!m_hWnd || m_nContentHeight <= 0) {
+		return;
+	}
+	CRect rc;
+	GetClientRect(&rc);
+	const int maxPos = std::max(0, m_nContentHeight - rc.Height());
+	if (m_nScrollPos > maxPos) {
+		ScrollTo(maxPos);
+	}
+	SCROLLINFO si = { sizeof(si) };
+	si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+	si.nMin  = 0;
+	si.nMax  = m_nContentHeight - 1;
+	si.nPage = rc.Height();
+	si.nPos  = m_nScrollPos;
+	SetScrollInfo(SB_VERT, &si, TRUE);
+}
+
+void CMpcAudioRendererSettingsWnd::ScrollTo(int pos)
+{
+	CRect rc;
+	GetClientRect(&rc);
+	pos = std::min(std::max(pos, 0), std::max(0, m_nContentHeight - rc.Height()));
+	if (pos == m_nScrollPos) {
+		return;
+	}
+	ScrollWindow(0, m_nScrollPos - pos); // moves the child windows
+	m_nScrollPos = pos;
+	SetScrollPos(SB_VERT, pos, TRUE);
+}
+
+void CMpcAudioRendererSettingsWnd::OnVScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar)
+{
+	CRect rc;
+	GetClientRect(&rc);
+	const int line = 20;
+	int pos = m_nScrollPos;
+	switch (nSBCode) {
+		case SB_LINEUP:        pos -= line; break;
+		case SB_LINEDOWN:      pos += line; break;
+		case SB_PAGEUP:        pos -= rc.Height(); break;
+		case SB_PAGEDOWN:      pos += rc.Height(); break;
+		case SB_TOP:           pos = 0; break;
+		case SB_BOTTOM:        pos = m_nContentHeight; break;
+		case SB_THUMBTRACK:
+		case SB_THUMBPOSITION: {
+			SCROLLINFO si = { sizeof(si) };
+			si.fMask = SIF_TRACKPOS;
+			GetScrollInfo(SB_VERT, &si);
+			pos = si.nTrackPos;
+			break;
+		}
+		default: return;
+	}
+	ScrollTo(pos);
+}
+
+BOOL CMpcAudioRendererSettingsWnd::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
+{
+	ScrollTo(m_nScrollPos - zDelta / WHEEL_DELTA * 60);
+	return TRUE;
+}
+
+void CMpcAudioRendererSettingsWnd::OnSize(UINT nType, int cx, int cy)
+{
+	CInternalPropertyPageWnd::OnSize(nType, cx, cy);
+	UpdateScroll();
 }
 
 void CMpcAudioRendererSettingsWnd::OnSelChangeDialnorm()

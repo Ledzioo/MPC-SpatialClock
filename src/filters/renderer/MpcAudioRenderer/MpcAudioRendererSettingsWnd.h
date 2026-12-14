@@ -57,6 +57,11 @@ private :
 	CComboBox	m_cbDrc;
 	CStatic		m_txtTarget;
 	CEdit		m_edTarget;
+
+	int  m_nContentHeight = 0; // height of all the controls, the page scrolls when its window is smaller
+	int  m_nScrollPos = 0;
+	void UpdateScroll();
+	void ScrollTo(int pos);
 	CButton		m_cbEac3Objects;
 	CButton		m_cbDiagnosticLog;
 	CButton		m_btnReset;
@@ -107,6 +112,9 @@ public:
 	afx_msg void OnClickedPauseWhiteNoice();
 	afx_msg void OnSelChangeDialnorm();
 	afx_msg void OnBnClickedReset();
+	afx_msg void OnVScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar);
+	afx_msg BOOL OnMouseWheel(UINT nFlags, short zDelta, CPoint pt);
+	afx_msg void OnSize(UINT nType, int cx, int cy);
 	afx_msg BOOL OnToolTipNotify(UINT id, NMHDR * pNMHDR, LRESULT * pResult);
 };
 

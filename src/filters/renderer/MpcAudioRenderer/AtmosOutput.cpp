@@ -1018,7 +1018,10 @@ REFERENCE_TIME CAtmosOutput::GetCurrentRenderedTime()
 size_t CAtmosOutput::QueuedSamples()
 {
 	std::lock_guard<std::mutex> lock(m_mutex);
-	const double buffered = (double)m_end - m_pos;
+	// RenderPeriod() stops when fewer than KERNEL_HALF input samples are left after the position (the
+	// interpolation kernel needs them), so that tail is never consumed: it does not count as queued, or
+	// the end of the stream would wait for it forever and the player would never go on to the next file.
+	const double buffered = (double)m_end - m_pos - (KERNEL_HALF + 2);
 	return m_nQueuedSamples + (buffered > 0 ? (size_t)buffered : 0);
 }
 
